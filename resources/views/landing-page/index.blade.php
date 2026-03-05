@@ -24,7 +24,7 @@
         <nav x-data="{ open: false, scrolled: false }" x-init="scrolled = window.scrollY > 10; window.addEventListener('scroll', () => scrolled = window.scrollY > 10)" class="fixed inset-x-0 top-0 z-40 transition-all duration-300" :class="{ 'backdrop-blur-xl bg-slate-900/70 shadow-xl shadow-slate-900/40': scrolled || open }">
             <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
                 <div class="flex items-center justify-between h-16">
-                    <a href="#hero" class="text-2xl font-black tracking-tight text-white">
+                    <a href="#hero" class="text-2xl font-black tracking-normal text-white">
                         LUX<span class="text-amber-400">ARIA</span>
                     </a>
 
@@ -82,9 +82,9 @@
             </div>
         </nav>
 
-        <div aria-hidden="true" class="h-16 sm:h-20"></div>
+        <div aria-hidden="true" class="h-32"></div>
 
-        <main class="relative z-10 pt-16 pb-32 space-y-32">
+        <main class="relative z-10 pb-32 space-y-32">
             <section id="hero" data-scroll-section class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-2 gap-12 items-center scroll-mt-28">
                 <div class="space-y-8">
                     <p class="inline-flex items-center px-4 py-1 rounded-full bg-white/10 text-xs uppercase tracking-[0.2em]">Edisi 07 · Mekar Tengah Malam</p>
@@ -163,6 +163,14 @@
                                     <p class="text-slate-400">Batch terbatas dijahit khusus</p>
                                 </div>
                                 <span class="text-lg font-semibold text-amber-200">{{ $product['price'] }}</span>
+                            </div>
+                            <div class="relative mt-4 flex gap-2">
+                                <a href="{{ route('products.index') }}" class="flex-1 px-4 py-2.5 rounded-full bg-white/90 text-slate-900 font-semibold text-sm hover:bg-white transition text-center">
+                                    Lihat Detail
+                                </a>
+                                <button onclick="addToCart(1, 1, '{{ $product['title'] }}')" class="px-4 py-2.5 rounded-full bg-gradient-to-r from-amber-400 to-pink-500 text-slate-900 font-semibold text-sm hover:shadow-lg hover:shadow-amber-500/40 transition">
+                                    +
+                                </button>
                             </div>
                         </div>
                     @endforeach
@@ -335,11 +343,11 @@
     <style>
         :root {
             scroll-behavior: smooth;
-            scroll-padding-top: 6rem;
+            scroll-padding-top: 8rem;
         }
 
         @media (max-width: 640px) {
-            :root { scroll-padding-top: 5rem; }
+            :root { scroll-padding-top: 6rem; }
         }
 
         [x-cloak] { display: none !important; }
@@ -348,6 +356,7 @@
     </style>
 
     <script>
+        /*
         document.addEventListener('DOMContentLoaded', () => {
             if (!('IntersectionObserver' in window)) {
                 return;
@@ -369,13 +378,89 @@
                     const target = hash || window.location.pathname + window.location.search;
 
                     if (window.location.hash !== hash) {
-                        history.replaceState(null, '', target);
+                        setTimeout(() => history.replaceState(null, '', target), 50);
                     }
                 });
             }, { threshold: 0.55 });
 
             sections.forEach((section) => observer.observe(section));
         });
+        */
+
+        // Fungsi untuk menambahkan produk ke keranjang
+        async function addToCart(productVariantId, quantity = 1) {
+            try {
+                const response = await fetch('/cart/add', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+                    },
+                    body: JSON.stringify({
+                        product_variant_id: productVariantId,
+                        quantity: quantity
+                    })
+                });
+
+                if (response.ok) {
+                    const result = await response.json();
+                    showNotification('Produk berhasil ditambahkan ke keranjang!', 'success');
+                    updateCartCount(); // Update jumlah item di ikon keranjang
+                } else {
+                    const error = await response.json();
+                    showNotification(error.message || 'Gagal menambahkan produk ke keranjang', 'error');
+                }
+            } catch (error) {
+                showNotification('Terjadi kesalahan saat menambahkan produk ke keranjang', 'error');
+            }
+        }
+
+        // Fungsi untuk menampilkan notifikasi
+        function showNotification(message, type = 'info') {
+            // Hapus notifikasi sebelumnya jika ada
+            const existingNotification = document.querySelector('.cart-notification');
+            if (existingNotification) {
+                existingNotification.remove();
+            }
+
+            const notification = document.createElement('div');
+            notification.className = `cart-notification fixed top-4 right-4 px-6 py-4 rounded-lg shadow-lg z-50 max-w-sm ${
+                type === 'success' ? 'bg-emerald-500/90 text-white' :
+                type === 'error' ? 'bg-rose-500/90 text-white' : 'bg-amber-500/90 text-white'
+            }`;
+            notification.innerHTML = `
+                <div class="flex items-center justify-between">
+                    <span>${message}</span>
+                    <button onclick="this.parentElement.parentElement.remove()" class="ml-4 text-white hover:text-gray-200">
+                        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                    </button>
+                </div>
+            `;
+
+            document.body.appendChild(notification);
+
+            // Otomatis hapus setelah 3 detik
+            setTimeout(() => {
+                if (notification.parentNode) {
+                    notification.remove();
+                }
+            }, 3000);
+        }
+
+        // Fungsi untuk memperbarui jumlah item di ikon keranjang
+        function updateCartCount() {
+            // Di sini kita bisa mengambil jumlah item dari session atau API
+            // Untuk sekarang, kita hanya menambah animasi pada ikon keranjang
+            const cartIcon = document.querySelector('[href="/cart"]');
+            if (cartIcon) {
+                cartIcon.classList.add('animate-bounce');
+                setTimeout(() => {
+                    cartIcon.classList.remove('animate-bounce');
+                }, 500);
+            }
+        }
     </script>
 </body>
 </html>

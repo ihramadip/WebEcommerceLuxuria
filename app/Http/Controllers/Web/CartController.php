@@ -4,13 +4,21 @@ namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
 use App\Models\Carts;
-use App\Models\CartItems;
+use App\Models\CartItem;
 use App\Models\ProductVariant;
+use App\Services\CartService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class CartController extends Controller
 {
+    protected $cartService;
+
+    public function __construct(CartService $cartService)
+    {
+        $this->cartService = $cartService;
+    }
+
     /**
      * Menampilkan halaman keranjang belanja
      * Method: GET
@@ -18,21 +26,36 @@ class CartController extends Controller
      */
     public function index()
     {
-        // Ambil keranjang pengguna yang sedang login
-        $cart = Carts::firstOrCreate(['user_id' => Auth::id()]);
-        
-        // Ambil item-item di keranjang beserta relasi produknya
-        $cartItems = CartItems::where('cart_id', $cart->id)
-            ->with(['productVariant.product', 'productVariant.product.images'])
-            ->get();
-        
-        // Hitung total harga
-        $total = 0;
-        foreach ($cartItems as $item) {
-            $total += $item->productVariant->product->price * $item->quantity;
+        // Gabungkan cart session dengan database jika pengguna login
+        if (Auth::check()) {
+            $this->cartService->mergeCartWithDatabase();
         }
-        
+
+        // Ambil item-item di keranjang
+        $cartItems = $this->cartService->getCartItems();
+
+        // Hitung total harga
+        $total = $this->cartService->getTotal();
+
         return view('cart.index', compact('cartItems', 'total'));
+    }
+
+    /**
+     * Mendapatkan jumlah item di keranjang
+     * Method: GET
+     * Route: /cart/count
+     */
+    public function count()
+    {
+        $cartItems = $this->cartService->getCartItems();
+        $count = $cartItems->sum('quantity'); // Jika dari database, jumlahkan quantity
+
+        // Jika dari session, hitung jumlah quantity
+        if (!Auth::check()) {
+            $count = collect($cartItems)->sum('quantity');
+        }
+
+        return response()->json(['count' => $count]);
     }
 
     /**
@@ -47,31 +70,28 @@ class CartController extends Controller
             'quantity' => 'required|integer|min:1'
         ]);
 
-        $user = Auth::user();
-        
-        // Pastikan pengguna memiliki cart
-        $cart = Carts::firstOrCreate(['user_id' => $user->id]);
+        try {
+            // Tambahkan item ke keranjang (bisa session atau database tergantung login status)
+            $this->cartService->add($request->product_variant_id, $request->quantity);
 
-        // Cek apakah item sudah ada di keranjang
-        $existingItem = CartItems::where('cart_id', $cart->id)
-            ->where('product_variant_id', $request->product_variant_id)
-            ->first();
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json([
+                    'message' => 'Produk berhasil ditambahkan ke keranjang.',
+                    'success' => true
+                ]);
+            }
 
-        if ($existingItem) {
-            // Jika sudah ada, tambahkan kuantitasnya
-            $existingItem->update([
-                'quantity' => $existingItem->quantity + $request->quantity
-            ]);
-        } else {
-            // Jika belum ada, buat item baru
-            CartItems::create([
-                'cart_id' => $cart->id,
-                'product_variant_id' => $request->product_variant_id,
-                'quantity' => $request->quantity
-            ]);
+            return redirect()->route('cart.index')->with('success', 'Produk berhasil ditambahkan ke keranjang.');
+        } catch (\Exception $e) {
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json([
+                    'message' => 'Gagal menambahkan produk ke keranjang: ' . $e->getMessage(),
+                    'success' => false
+                ], 500);
+            }
+
+            return redirect()->back()->with('error', 'Gagal menambahkan produk ke keranjang.');
         }
-
-        return redirect()->route('cart.index')->with('success', 'Product added to cart successfully.');
     }
 
     /**
@@ -85,18 +105,10 @@ class CartController extends Controller
             'quantity' => 'required|integer|min:1'
         ]);
 
-        $cartItem = CartItems::findOrFail($id);
+        // Update item di keranjang
+        $this->cartService->update($id, $request->quantity);
 
-        // Pastikan item ini milik pengguna yang sedang login
-        if ($cartItem->cart->user_id !== Auth::id()) {
-            abort(403, 'Unauthorized');
-        }
-
-        $cartItem->update([
-            'quantity' => $request->quantity
-        ]);
-
-        return redirect()->route('cart.index')->with('success', 'Cart updated successfully.');
+        return redirect()->route('cart.index')->with('success', 'Keranjang berhasil diperbarui.');
     }
 
     /**
@@ -106,15 +118,9 @@ class CartController extends Controller
      */
     public function remove($id)
     {
-        $cartItem = CartItems::findOrFail($id);
+        // Hapus item dari keranjang
+        $this->cartService->remove($id);
 
-        // Pastikan item ini milik pengguna yang sedang login
-        if ($cartItem->cart->user_id !== Auth::id()) {
-            abort(403, 'Unauthorized');
-        }
-
-        $cartItem->delete();
-
-        return redirect()->route('cart.index')->with('success', 'Item removed from cart successfully.');
+        return redirect()->route('cart.index')->with('success', 'Item berhasil dihapus dari keranjang.');
     }
 }
